@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motion Control Video Generator (Kling 3.0)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-8">
+
+    <div class="max-w-2xl mx-auto bg-gray-800 p-8 rounded-xl shadow-2xl">
+        <h1 class="text-3xl font-bold mb-2 text-blue-400">Kling 3.0 Motion Control</h1>
+        <p class="text-gray-400 mb-8">Generate video dari gambar dan referensi gerak via Kie.ai</p>
+
+        <form id="generateForm" class="space-y-6">
+            <div>
+                <label class="block text-sm font-medium mb-2">API Key Kie.ai</label>
+                <input type="password" id="apiKey" required 
+                    class="w-full bg-gray-700 border border-gray-600 rounded-lg p-3 text-white focus:outline-none focus:border-blue-500" 
+                    placeholder="Masukkan API Key Anda di sini...">
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium mb-2">Prompt (Perintah Teks)</label>
+                <textarea id="promptInput" rows="2" required
+                    class="w-full bg-gray-700 border border-gray-600 rounded-lg p-3 text-white focus:outline-none focus:border-blue-500" 
+                    placeholder="Contoh: The character is dancing happily..."></textarea>
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium mb-2">Upload Foto/Gambar (Awal)</label>
+                <input type="file" id="imageInput" accept="image/jpeg, image/png, image/jpg" required 
+                    class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-500 file:text-white hover:file:bg-blue-600">
+                <p class="text-xs text-gray-500 mt-1">Format: JPG/PNG. Maks 10MB.</p>
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium mb-2">Upload Video Referensi Gerak</label>
+                <input type="file" id="videoInput" accept="video/mp4, video/quicktime" required 
+                    class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-green-500 file:text-white hover:file:bg-green-600">
+                <p class="text-xs text-gray-500 mt-1">Format: MP4/MOV. Durasi 3-30 detik. Maks 100MB.</p>
+            </div>
+
+            <button type="submit" id="generateBtn" 
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-200">
+                Mulai Proses Generate
+            </button>
+        </form>
+
+        <div id="statusArea" class="mt-8 hidden">
+            <div class="border-t border-gray-700 pt-6">
+                <h3 class="text-xl font-semibold mb-2">Status Proses:</h3>
+                <p id="statusText" class="text-yellow-400 font-medium">Memulai proses...</p>
+                
+                <div id="resultVideoContainer" class="mt-4 hidden">
+                    <video id="resultVideo" controls class="w-full rounded-lg border border-gray-600">
+                        <source src="" type="video/mp4">
+                        Browser Anda tidak mendukung tag video.
+                    </video>
+                    <a id="downloadBtn" href="#" target="_blank" class="mt-4 inline-block text-center w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg transition duration-200">Buka Video Original</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Fungsi pembantu untuk mengunggah file ke server Kie.ai
+        async function uploadFile(file, apiKey) {
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            const res = await fetch('https://kieai.redpandaai.co/api/file-stream-upload', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${apiKey}` },
+                body: formData
+            });
+            const data = await res.json();
+            
+            if (data.code === 200 && data.success) {
+                return data.data.downloadUrl;
+            } else {
+                throw new Error(data.msg || 'Gagal mengunggah file ke server.');
+            }
+        }
+
+        document.getElementById('generateForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const apiKey = document.getElementById('apiKey').value;
+            const promptText = document.getElementById('promptInput').value;
+            const imageFile = document.getElementById('imageInput').files[0];
+            const videoFile = document.getElementById('videoInput').files[0];
+            
+            const generateBtn = document.getElementById('generateBtn');
+            const statusArea = document.getElementById('statusArea');
+            const statusText = document.getElementById('statusText');
+            const resultVideoContainer = document.getElementById('resultVideoContainer');
+
+            generateBtn.disabled = true;
+            generateBtn.innerText = "Memproses (Jangan tutup halaman)...";
+            statusArea.classList.remove('hidden');
+            resultVideoContainer.classList.add('hidden');
+
+            try {
+                // TAHAP 1: Upload File
+                statusText.className = "text-yellow-400 animate-pulse";
+                statusText.innerText = "[1/4] Sedang mengunggah foto Anda...";
+                const imageUrl = await uploadFile(imageFile, apiKey);
+
+                statusText.innerText = "[2/4] Sedang mengunggah video referensi Anda...";
+                const videoUrl = await uploadFile(videoFile, apiKey);
+
+                // TAHAP 2: Perintahkan Pembuatan Video
+                statusText.innerText = "[3/4] Mendaftarkan tugas video ke server Kling 3.0...";
+                const taskRes = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${apiKey}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        model: "kling-3.0/motion-control",
+                        input: {
+                            prompt: promptText,
+                            image_urls: [imageUrl],
+                            video_urls: [videoUrl]
+                        }
+                    })
+                });
+                
+                const taskData = await taskRes.json();
+                if (taskData.code !== 200) throw new Error(taskData.msg || "Gagal membuat tugas video");
+                const taskId = taskData.data.taskId;
+
+                // TAHAP 3: Cek Status secara berkala (Polling)
+                statusText.innerText = `[4/4] Video sedang dirender oleh AI. Memeriksa status secara berkala...`;
+                
+                let isDone = false;
+                while (!isDone) {
+                    await new Promise(r => setTimeout(r, 10000)); // Tunggu 10 detik sebelum cek lagi
+
+                    const pollRes = await fetch(`https://api.kie.ai/api/v1/jobs/recordInfo?taskId=${taskId}`, {
+                        method: 'GET',
+                        headers: { 'Authorization': `Bearer ${apiKey}` }
+                    });
+                    const pollData = await pollRes.json();
+
+                    if (pollData.code === 200) {
+                        const state = pollData.data.state;
+                        
+                        if (state === 'success') {
+                            isDone = true;
+                            statusText.className = "text-green-400 font-bold";
+                            statusText.innerText = "?? Generate Video Selesai!";
+                            
+                            // Ekstrak hasil
+                            const resultJson = JSON.parse(pollData.data.resultJson || "{}");
+                            const finalVideoUrl = resultJson.resultUrls ? resultJson.resultUrls[0] : "";
+                            
+                            if (finalVideoUrl) {
+                                document.getElementById('resultVideo').src = finalVideoUrl;
+                                document.getElementById('downloadBtn').href = finalVideoUrl;
+                                resultVideoContainer.classList.remove('hidden');
+                            } else {
+                                throw new Error("Video berhasil dirender tetapi URL hilang.");
+                            }
+                        } else if (state === 'fail') {
+                            isDone = true;
+                            throw new Error(pollData.data.message || "Proses rendering gagal di server Kling.");
+                        } else {
+                            statusText.innerText = `[4/4] Video sedang dirender oleh AI. Status saat ini: ${state}...`;
+                        }
+                    }
+                }
+
+            } catch (error) {
+                statusText.className = "text-red-500 font-bold";
+                statusText.innerText = `Terjadi Kesalahan: ${error.message}`;
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.innerText = "Mulai Proses Generate";
+            }
+        });
+    </script>
+</body>
+</html>
